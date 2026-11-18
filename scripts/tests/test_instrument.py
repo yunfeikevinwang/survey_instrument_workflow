@@ -430,3 +430,21 @@ def test_handoff_reports_fields_the_next_survey_reads_but_nobody_writes():
     assert handoff(s1, s2_more) == ["the authenticator reads AcceptedBlockOffer_s1, which the workflow doesn't write"]
     other_list = parse(_setup(S2_AUTH[0].replace("CG_abc", "CG_zzz"), S2_AUTH[1]))
     assert handoff(s1, other_list) == ["the workflow writes to CG_abc but the authenticator reads CG_zzz"]
+
+
+# --- dollar signs ------------------------------------------------------------
+
+def with_text(line: str) -> str:
+    return BASIC.replace("**Why?**", line)
+
+
+@pytest.mark.parametrize("line", ["Earn $5 or $10.", "- Pay [$5 now](https://example.edu)"])
+def test_unescaped_dollar_in_visible_text_fails(line):
+    with pytest.raises(InstrumentError, match=r"unescaped '\$'"):
+        parse(with_text(line))
+
+
+@pytest.mark.parametrize("line", ["Earn \\$5 or \\$10.", "Earn `$5 bonus if [arm] = BT` money.",
+                                  "See <https://example.edu/$5>."])
+def test_escaped_dollar_code_and_urls_pass(line):
+    parse(with_text(line))

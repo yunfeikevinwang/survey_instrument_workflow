@@ -21,7 +21,7 @@ RE_LINE_BREAK = re.compile(r"<br\s*/?>|</p>|</div>", re.IGNORECASE)
 RE_FIELD_PIPE = re.compile(r"\$\{e://Field/([^}]+)\}")
 RE_MD_STRONG = re.compile(r"(\*\*|__)(.+?)\1")
 RE_MD_EM = re.compile(r"(?<!\w)([*_])(\S(?:.*?\S)?)\1(?!\w)")
-RE_MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!])")
+RE_MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!$])")
 RE_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 RE_IMG_ID = re.compile(r"IM=(IM_\w+)")
 RE_STYLE_PX = r"(?<![-\w]){}\s*:\s*(\d+)px"

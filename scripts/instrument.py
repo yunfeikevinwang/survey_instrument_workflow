@@ -40,6 +40,8 @@ RE_WORKFLOW_LINE = re.compile(r'^Workflow "(?P<name>[^"]+)":(?P<rest>.*)$', re.M
 RE_AUTH_LINE = re.compile(r"^Authenticator before the first block:(.*)$", re.MULTILINE)
 RE_LIST_ID = re.compile(r"contact list \"[^\"]+\" \((CG_\w+)")
 RE_FIELDS_LINE = r"^{} fields:(.*)$"
+RE_MD_ESCAPE = re.compile(r"\\.")
+RE_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)\s]+\)|<https?://[^>\s]+>")
 
 QUESTION_FIELDS = ["block", "label", "settings", "text", "choices", "notes", "images"]
 
@@ -61,6 +63,13 @@ def split_code(text: str) -> tuple[str, list[str], list[str]]:
 
     visible = re.sub(r"\s{2,}", " ", RE_CODE_SPAN.sub(replace, text)).strip()
     return visible, notes, images
+
+
+def check_dollars(visible: str, lineno: int):
+    """Google Docs renders text between two `$` as math, so a literal `$` is written `\\$`."""
+    text = RE_MD_ESCAPE.sub("", RE_MD_LINK.sub(lambda m: m[1] or "", visible))
+    if "$" in text:
+        raise InstrumentError(f"line {lineno}: unescaped '$' in visible text; write '\\$' for a literal dollar sign")
 
 
 def parse(md: str) -> dict:
@@ -168,6 +177,7 @@ def parse(md: str) -> dict:
 
         item = RE_LIST_ITEM.match(line)
         visible, notes, images = split_code(item.group(2) if item else line)
+        check_dollars(visible, lineno)
         if question is None:
             if visible or images or item:
                 outside(lineno)

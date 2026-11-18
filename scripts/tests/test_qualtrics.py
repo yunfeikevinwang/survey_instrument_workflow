@@ -316,3 +316,10 @@ def test_bold_and_italic_mismatches_are_reported():
 def test_bold_in_choices_is_compared(dump):
     edited = INSTRUMENT.replace("- Yes", "- **Yes**")
     assert [(m["qid"], m["field"]) for m in compare(parse(edited), dump)] == [("QID2", "bold")]
+
+
+def test_escaped_dollar_matches_literal_dollar(dump):
+    definition = {**DEFINITION, "Questions": {**DEFINITION["Questions"]}}
+    definition["Questions"]["QID3"] = {"QuestionText": "Earn $5 now", "QuestionType": "DB", "Selector": "TB", "DataExportTag": "ArmText"}
+    edited = INSTRUMENT.replace("\nArm text", "\nEarn \\$5 now")
+    assert compare(parse(edited), normalize(definition)) == []

@@ -87,6 +87,7 @@ question content: text, options, images, logic
     +-----+----------------------+
     ```
 - **Answer options are the list at the end of a question.** Other lists are visible text: a list followed by more text, numbered steps just before bulleted options, and any list in a `Text` question. To show a literal number that isn't a list, escape it: `1\. Click the three dots`.
+- **A literal `$` in visible text is escaped, `\$5`,** because Google Docs reads text between two `$` as math. Code and URLs need no escape.
 - **A line of only `---`, `___` or `***` is always a page break.** So an answer box drawn with underscores must be code, `` `_______________` ``, never bare `___`.
 - **A bracketed note with spaces is code, not a piped variable:** `` `[show if they say yes]` ``.
 - **One question per condition.** When the survey shows different copies of a question under different conditions (iPhone and Android, control and treatment), each copy is its own question with its own condition.
