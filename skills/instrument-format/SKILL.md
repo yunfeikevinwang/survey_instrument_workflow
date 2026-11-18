@@ -12,6 +12,7 @@ The essentials:
 - The first `` ## `Name` `` is the survey title; every later `##` is a Qualtrics block. ``##### `Label: settings [QID12]` `` starts a Qualtrics question, where the label is its data export tag. A new question ends in `[NEW]`. No other heading levels.
 - Bold and italic are written exactly where participants see them: a question is bold only if it shows bold, never by convention.
 - Plain text is never a heading. Bold, italic and links (`[words](url)`, `<url>`) stay Markdown; any other style is a code note: ``**Welcome** `Heading` ``.
+- The instrument states what the survey does, not how it got that way: no sources ("as in the QSF"), reasons, edit history, or notes on what isn't there.
 - Page timers are one setup line (`Page timers: every page`), not questions.
 - Answer options are the list at the end of a question; any other list is visible text.
 - A question's logic goes under its own header, never above it; a short display condition goes in the header itself.
