@@ -2,6 +2,7 @@
 
   qualtrics.py dump SURVEY_ID              normalized snapshot of the survey (JSON)
   qualtrics.py compare INSTRUMENT DUMP     mismatches between an instrument and a dump (JSON)
+  qualtrics.py coverage DUMP [--diff DIFF] what browser walks must reach, and conditions that can never be true (JSON)
 
 Credentials come from the environment: `source scripts/load_env.sh <account>` first.
 """
@@ -303,6 +304,152 @@ def compare(instrument: dict, dump: dict, pixels: dict | None = None) -> list[di
     return mismatches
 
 
+RE_SET_EMBEDDED = re.compile(r"setEmbeddedData\(\s*['\"]([^'\"]+)['\"]")
+OUTSIDE_EFFECTS = {"EndSurvey": "end of survey", "WebService": "web service"}
+VALUE_OPERATORS = {"EqualTo", "NotEqualTo"}
+
+
+def logic_expressions(logic: dict | None) -> list[dict]:
+    return [e for group in (logic or {}).values() if isinstance(group, dict)
+            for e in group.values() if isinstance(e, dict) and "LogicType" in e]
+
+
+def logic_reads(logic: dict) -> dict:
+    exprs = logic_expressions(logic)
+    return {"fields": list(dict.fromkeys(e["LeftOperand"] for e in exprs if e["LogicType"] == "EmbeddedField")),
+            "questions": list(dict.fromkeys(e["QuestionID"] for e in exprs if e["LogicType"] == "Question"))}
+
+
+def logic_text(logic: dict) -> str:
+    return " ".join(clean_html(e["Description"]) for e in logic_expressions(logic))
+
+
+def coverage(dump: dict, diff: dict | None = None) -> dict:
+    """Everything a walk can reach or miss: each randomizer arm, each branch and display-logic outcome,
+    each outside-effect step; who sets each embedded field; and conditions that can never come true."""
+    block_names = {b["id"]: b["name"] for b in dump["blocks"]}
+    items, setters, before, pending = [], {}, {}, []
+    seq = {}  # flow order: FlowID or block name -> position, so a setter can be placed before or after a randomizer
+
+    def blocks_under(nodes: list) -> list[str]:
+        return [block_names[i] for i in dict.fromkeys(flow_block_ids(nodes)) if i in block_names]
+
+    def visit(nodes: list, path: list[str], arm: str | None):
+        for node in nodes:
+            kind, fid = node.get("Type"), node.get("FlowID")
+            if kind in ("Block", "Standard"):
+                if node.get("ID") in block_names:
+                    name = block_names[node["ID"]]
+                    seq.setdefault(name, len(seq))
+                    before.setdefault(name, []).extend(pending)
+                    pending.clear()
+                continue
+            seq[fid] = len(seq)
+            pending.append(fid)
+            if kind == "EmbeddedData":
+                for f in node["EmbeddedData"]:
+                    if f.get("Type") == "Recipient" and not f.get("Value"):
+                        setter = {"by": "url", "where": fid, "seq": seq[fid]}
+                    else:
+                        setter = {"by": "randomizer" if arm else "flow", "where": arm or fid,
+                                  "value": f.get("Value"), "under": path, "seq": seq[fid]}
+                    setters.setdefault(f["Field"], []).append(setter)
+            elif kind == "Branch":
+                reads, text = logic_reads(node["BranchLogic"]), logic_text(node["BranchLogic"])
+                for outcome in ("true", "false"):
+                    items.append({"id": f"{fid}:{outcome}", "kind": "branch", "where": fid,
+                                  "label": clean_html(node.get("Description")), "condition": text, "reads": reads,
+                                  "blocks": blocks_under(node.get("Flow", [])) if outcome == "true" else [],
+                                  "path": path})
+                visit(node.get("Flow", []), path + [f"{fid}:true"], arm)
+            elif kind == "BlockRandomizer":
+                for n, child in enumerate(node["Flow"], 1):
+                    arm_id = f"{fid}:arm{n}"
+                    items.append({"id": arm_id, "kind": "randomizer arm", "where": fid,
+                                  "subset": node.get("SubSet"), "even_presentation": node.get("EvenPresentation"),
+                                  "arms": len(node["Flow"]),
+                                  "sets": {f["Field"]: f.get("Value") for f in child.get("EmbeddedData", [])},
+                                  "blocks": blocks_under([child]), "path": path})
+                    visit([child], path + [arm_id], arm_id)
+            elif kind in OUTSIDE_EFFECTS:
+                items.append({"id": f"{fid}:reached", "kind": OUTSIDE_EFFECTS[kind], "where": fid,
+                              "outside_effect": True, "path": path})
+                for m in node.get("ResponseMap") or []:
+                    setters.setdefault(m["value"], []).append({"by": "web service", "where": fid, "seq": seq[fid]})
+            else:
+                visit(node.get("Flow", []), path, arm)
+
+    visit(dump["flow"].get("Flow", []), [], None)
+
+    for qid, q in dump["questions"].items():
+        for field in RE_SET_EMBEDDED.findall(q["js"] or ""):
+            setters.setdefault(field, []).append({"by": "js", "where": qid, "seq": seq[q["block"]]})
+        if q["display_logic"]:
+            reads, text = logic_reads(q["display_logic"]), logic_text(q["display_logic"])
+            for outcome in ("shown", "hidden"):
+                items.append({"id": f"{qid}:{outcome}", "kind": "display logic", "where": qid,
+                              "block": q["block"], "condition": text, "reads": reads})
+
+    # An arm can be forced by a URL field only when a branch around the randomizer reads that field (e.g. "If
+    # order is empty"), and by a flow or JavaScript setter only when it runs later and depends on something.
+    by_id = {i["id"]: i for i in items}
+    for item in items:
+        if item["kind"] == "randomizer arm":
+            guards = {f for p in item["path"] if by_id[p]["kind"] == "branch" for f in by_id[p]["reads"]["fields"]}
+            item["force_routes"] = [
+                {"by": s["by"], "field": field, "where": s["where"]}
+                for field in item["sets"] for s in setters.get(field, [])
+                if (s["by"] == "url" and field in guards)
+                or (s["seq"] > seq[item["where"]] and (s["by"] == "js" or (s["by"] == "flow" and s["under"])))]
+
+    warnings = {}
+    logic_of = {fid: n["BranchLogic"] for fid, n in flow_nodes(dump["flow"]) if n.get("Type") == "Branch"}
+    logic_of.update({qid: q["display_logic"] for qid, q in dump["questions"].items() if q["display_logic"]})
+    for where in dict.fromkeys(i["where"] for i in items if i["kind"] in ("branch", "display logic")):
+        for e in logic_expressions(logic_of[where]):
+            if e["LogicType"] != "EmbeddedField":
+                continue
+            field, found = e["LeftOperand"], setters.get(e["LeftOperand"], [])
+            # Values are known only when every setter assigns a literal; a URL declaration alone says nothing.
+            values = {s["value"] for s in found if s["by"] in ("flow", "randomizer")}
+            unknown = any(s["by"] in ("js", "web service") or "${" in str(s.get("value")) for s in found)
+            if not found:
+                problem = "read but never set"
+            elif e["Operator"] in VALUE_OPERATORS and values and not unknown and e.get("RightOperand") not in values:
+                problem = f"compared with a value it is never assigned: {e.get('RightOperand')}"
+            else:
+                continue
+            warnings[(where, field, problem)] = {"where": where, "field": field, "problem": problem}
+
+    changed = changed_items(items, setters, before, dump, diff) if diff else set()
+    for item in items:
+        item["changed"] = item["id"] in changed
+    fields = {f: [{k: v for k, v in s.items() if k != "seq"} for s in found] for f, found in setters.items()}
+    return {"items": items, "fields": fields, "warnings": list(warnings.values())}
+
+
+def flow_nodes(node: dict):
+    for child in node.get("Flow", []):
+        yield child.get("FlowID"), child
+        yield from flow_nodes(child)
+
+
+def changed_items(items: list, setters: dict, before: dict, dump: dict, diff: dict) -> set[str]:
+    """Items a walk must reach to exercise the diff: those reading a changed question, gating a changed block,
+    or belonging to or reading fields set by a new or changed block's "Before this block" steps."""
+    blocks, questions = diff["blocks"], {q["id"] for q in diff["questions"]["changed"]}
+    changed_blocks = (set(blocks["added"]) | set(blocks["notes_changed"]) | set(blocks["pages_changed"])
+                      | set(blocks["reordered"]) | {dump["questions"][q]["block"] for q in questions})
+    steps = {fid for name in set(blocks["added"]) | set(blocks["notes_changed"]) for fid in before.get(name, [])}
+    step_fields = {f for f, found in setters.items()
+                   for s in found if s["where"] in steps or s["where"].split(":")[0] in steps}
+    return {i["id"] for i in items
+            if i["where"] in questions or i["where"] in steps
+            or set(i.get("reads", {}).get("questions", [])) & questions
+            or set(i.get("reads", {}).get("fields", [])) & step_fields
+            or set(i.get("blocks", [])) & changed_blocks}
+
+
 def fetch_pixels(dump: dict) -> dict:
     from images import image_size
     from qualtrics_api import graphic_base
@@ -321,10 +468,15 @@ def main():
     p_compare.add_argument("dump", type=Path)
     p_compare.add_argument("--pixels", action="store_true",
                            help="download each graphic and check it is neither stretched nor upscaled")
+    p_coverage = sub.add_parser("coverage")
+    p_coverage.add_argument("dump", type=Path)
+    p_coverage.add_argument("--diff", type=Path, help="instrument.py diff output; marks the items the diff touches")
     args = parser.parse_args()
 
     if args.command == "dump":
         out = normalize(fetch(args.survey_id))
+    elif args.command == "coverage":
+        out = coverage(json.loads(args.dump.read_text()), json.loads(args.diff.read_text()) if args.diff else None)
     else:
         dump = json.loads(args.dump.read_text())
         pixels = fetch_pixels(dump) if args.pixels else None
