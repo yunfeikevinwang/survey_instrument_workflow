@@ -59,6 +59,8 @@ python3 $S/qualtrics.py coverage .qualtrics/test.json --diff .qualtrics/vN/diff.
   - JavaScript.
 
   An empty list means only chance reaches the arm. A route whose `path` passes a warned condition is unusable.
+
+  Forcing an arm doesn't test the randomizer. When a force route overrides the draw later in the flow (a testing block), the randomizer still runs first, so read the fields the override leaves untouched (e.g. an `assign_number` set next to the group) at the end of every forced walk, and report the randomizer's own draws alongside the forced arms. If the override leaves no such field, run a few unforced walks for that randomizer.
 - `warnings` lists conditions that can never be true: a field read but never set, or a value never assigned. Each one is a finding for the report, or a sign the survey is in a state you need to know about, e.g. testing mode off.
 
 Add the items only you can list: Part 2's **can't verify through the API** notes, every page with piped text, every image, and every question with JavaScript.
