@@ -41,7 +41,8 @@ See [format.md](format.md), with [instrument_v1.md](instrument_v1.md) as an exam
 When the user wants the finished `instrument_vN.md` in Google Docs for review:
 1. Copy the file into a temporary folder under the user's Google Drive for desktop mount (`~/Library/CloudStorage/GoogleDrive-<account>/My Drive/<temporary folder>/`). Drive syncs it as a plain `.md` file; it isn't converted.
 2. Give the user the folder's link (a Google Drive connector can look it up once the file has synced). They open the file with **Open with → Google Docs**, which creates the converted Doc, and copy it where the review lives.
-3. When they say they're done, delete the temporary folder. First check it holds only the `.md` copies: a Doc converted inside it would be deleted too. Removing it through the mount moves it to Drive's trash, where it stays recoverable for 30 days.
+3. If you do the copy yourself by computer control, do it the same way: open the synced file with **Open with → Google Docs**, select all and copy in the converted Doc, then paste into the review tab. Never paste the Markdown straight into the review Doc (Docs' *Edit → Paste from Markdown*, or the raw file from the clipboard): always convert it as a separate document first.
+4. When they say they're done, delete the temporary folder. First check it holds only the `.md` copies: a Doc converted inside it would be deleted too. Removing it through the mount moves it to Drive's trash, where it stays recoverable for 30 days.
 
 ## Setup
 
